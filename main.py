@@ -56,6 +56,13 @@ class Lab:
         style.configure("Horizontal.TProgressbar", background="#168776", troughcolor="#dce7ee")
         style.configure("Header.TFrame", background="#132b43")
         style.configure("Header.TLabel", background="#132b43", foreground="white")
+        style.configure("PaperHeader.TLabel", background="#17394e", foreground="white",
+                        font=("Segoe UI", 9, "bold"), padding=(7, 5))
+        for name, color in (("Light", "#ffffff"), ("Tint", "#eaf3f4")):
+            style.configure(f"{name}.Paper.TLabel", background=color,
+                            foreground="#17394e", padding=(7, 2))
+        style.configure("Paper.TEntry", fieldbackground="#ffffff", padding=(3, 1))
+        style.map("Paper.TEntry", bordercolor=[("focus", "#087e86")])
         self.reset()
 
     def reset(self):
@@ -157,21 +164,28 @@ class Lab:
 
     def coordinate_form(self):
         form = ttk.Frame(self.panel)
-        form.pack(fill="x")
+        form.pack(fill="x", pady=(3, 0))
+        form.columnconfigure(0, weight=1)
         for col, title in enumerate(("Location", "East (m)", "North (m)", "x", "y")):
-            ttk.Label(form, text=title).grid(row=0, column=col, sticky="w", padx=3)
+            ttk.Label(form, text=title, style="PaperHeader.TLabel").grid(
+                row=0, column=col, sticky="nsew")
         self.inputs = {}
         for row, (name, (east, north)) in enumerate(LOCATIONS.items(), 1):
+            row_style = "Light.Paper.TLabel" if row % 2 else "Tint.Paper.TLabel"
             for col, value in enumerate((name, east, north)):
-                ttk.Label(form, text=value).grid(row=row, column=col, sticky="w", padx=3, pady=3)
-            pair = tuple(ttk.Entry(form, width=4) for _ in range(2))
+                ttk.Label(form, text=value, style=row_style).grid(
+                    row=row, column=col, sticky="nsew")
+            pair = tuple(ttk.Entry(form, width=4, style="Paper.TEntry", justify="center")
+                         for _ in range(2))
             for col, (entry, value) in enumerate(zip(pair, self.entries[name]), 3):
-                entry.grid(row=row, column=col, padx=3)
+                entry.grid(row=row, column=col, padx=3, pady=2)
                 entry.insert(0, value)
+                entry.bind("<Return>", self.check_coordinates)
             self.inputs[name] = pair
-        ttk.Button(self.panel, text="Check coordinates", command=self.check_coordinates).pack(anchor="w", pady=8)
+        ttk.Button(self.panel, text="Check coordinates", command=self.check_coordinates,
+                   style="Action.TButton").pack(fill="x", pady=(8, 3))
 
-    def check_coordinates(self):
+    def check_coordinates(self, event=None):
         self.save()
         coordinates = {}
         errors = []
@@ -357,7 +371,8 @@ class Lab:
         def point(row, col):
             return left + col * spacing, top + row * spacing
 
-        canvas.create_text(width / 2, 24, text="City grid · 100 m between nodes",
+        canvas.create_text(width / 2, 24, text=("Paper map · Scale 1:10,000" if not self.coordinates
+                                 else "City grid · 100 m between nodes"),
                            fill="#17334c", font=("Segoe UI", 13, "bold"))
         if self.coordinates:
             canvas.create_rectangle(left, top, left + 10 * spacing, top + 10 * spacing,
@@ -375,7 +390,11 @@ class Lab:
         canvas.create_text(width / 2, bottom + 33, text="x · East")
         canvas.create_text(left - 29, height / 2 - 12, text="y · North", angle=90)
         if not self.coordinates:
-            canvas.create_text(width / 2, bottom + 56, text="Plot on paper, then check your coordinates.")
+            canvas.create_rectangle(14, bottom + 44, width - 14, bottom + 87,
+                                    fill="#e4f3ef", outline="")
+            canvas.create_text(width / 2, bottom + 65, width=width - 40,
+                               text="Plot the worksheet first. Then enter x and y to reveal the city.",
+                               fill="#12584f", font=("Segoe UI", 9, "bold"))
             return
 
         path = self.path if self.stage == 3 else None
