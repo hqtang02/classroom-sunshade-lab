@@ -38,6 +38,39 @@ SEARCH_STARTER = """def choose_board(lengths, height, summer_angle, winter_angle
 """
 
 
+DAY_HOURS = tuple(8 + tick / 2 for tick in range(17))
+SUN_STARTER = """def sun_angles(hour, noon_altitude):
+    # Return (altitude, azimuth) in degrees.
+    # altitude = noon_altitude * sin(pi * (hour - 6) / 12)
+    # azimuth = (hour - 12) * 13.75; negative = morning
+    pass
+"""
+SUN_ANSWER = """def sun_angles(hour, noon_altitude):
+    altitude = noon_altitude * math.sin(math.pi * (hour - 6) / 12)
+    return altitude, (hour - 12) * 13.75
+"""
+
+
+def daylight_checks(fn):
+    angles = []
+    failed = []
+    for hour in DAY_HOURS:
+        pair = []
+        for noon in ANGLES:
+            altitude, azimuth = fn(hour, noon)
+            expected_altitude = noon * math.sin(math.pi * (hour - 6) / 12)
+            if not (math.isclose(altitude, expected_altitude, abs_tol=1e-6)
+                    and math.isclose(azimuth, (hour - 12) * 13.75, abs_tol=1e-6)):
+                failed.append(hour)
+            pair.append((float(altitude), float(azimuth)))
+        angles.append(pair)
+    if failed:
+        hour = failed[0]
+        return {"passed": False, "messages": [f"Check {int(hour):02d}:{int(hour % 1 * 60):02d}. "
+                                               "Return altitude first, then azimuth."]}
+    return {"passed": True, "angles": angles, "messages": ["Both seasons passed at all time points."]}
+
+
 def shade_fraction(height, length, angle):
     return min(1, length * math.tan(math.radians(angle)) / height)
 
@@ -45,6 +78,8 @@ def shade_fraction(height, length, angle):
 def run_checks(request):
     namespace = {"math": math}
     exec(request["code"], namespace)
+    if request["stage"] == 3:
+        return daylight_checks(namespace["sun_angles"])
     if request["stage"] == 1:
         fn = namespace["shade_fraction"]
         cases = [

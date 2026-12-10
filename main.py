@@ -11,7 +11,7 @@ from tkinter import ttk
 
 from model import (
     ANGLES, HEIGHT, LENGTHS, MODEL_ANSWER, MODEL_STARTER, SEARCH_ANSWER,
-    SEARCH_STARTER, SUMMER_MIN, WINTER_MIN, shade_fraction,
+    SEARCH_STARTER, SUMMER_MIN, WINTER_MIN, DAY_HOURS, SUN_ANSWER, SUN_STARTER, shade_fraction,
 )
 
 NAVY = "#172339"
@@ -34,6 +34,11 @@ class SunshadeLab:
                        SEARCH_ANSWER if teacher else SEARCH_STARTER]
         self.paper = ["6.9", "2.3"] if teacher else ["", ""]
         self.verified_model = ""
+        self.day_angles = None
+        self.verified_day_draft = None
+        self.day_draft = SUN_ANSWER if teacher else SUN_STARTER
+        self.day_tick = 8
+        self.day_arcs = []
         self.answer = None
         self.busy = False
         self.animation_id = 0
@@ -62,15 +67,6 @@ class SunshadeLab:
                         bordercolor="#3458cc", lightcolor="#3458cc", darkcolor="#3458cc")
         style.map("Primary.TButton", background=[("active", "#2848ad")])
 
-        header = tk.Frame(root, bg=NAVY, padx=22, pady=14)
-        header.pack(fill="x")
-        tk.Label(header, text="Classroom Sunshade Lab", fg=WHITE, bg=NAVY,
-                 font=("Segoe UI", 22, "bold")).pack(side="left")
-        if teacher:
-            tk.Label(header, text="Teacher test", fg="#a9ead3", bg=NAVY,
-                     font=("Segoe UI", 11)).pack(side="right")
-
-        tk.Frame(root, height=3, bg="#5377ee").pack(fill="x")
         self.nav = ttk.Frame(root, padding=(14, 9))
         self.nav.pack(fill="x")
         body = ttk.Frame(root, padding=(14, 0, 14, 12))
@@ -91,6 +87,8 @@ class SunshadeLab:
         self.canvas = tk.Canvas(left, bg=PAPER, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Configure>", self.draw)
+        self.canvas.bind("<Button-1>", self.turn_sun)
+        self.canvas.bind("<B1-Motion>", self.turn_sun)
         controls = ttk.Frame(left, padding=(8, 8))
         controls.pack(fill="x")
         self.length_text = ttk.Label(controls, width=24, font=("Segoe UI", 11, "bold"), foreground="#3458cc")
@@ -104,6 +102,8 @@ class SunshadeLab:
     def nav_update(self):
         unlocked = self.stage == 2 and 2 in self.completed and not self.busy
         adjustable = self.stage in (1, 2) and self.stage in self.completed and not self.busy
+        if hasattr(self, "extension") and self.extension.winfo_exists():
+            self.extension.state(["!disabled"] if unlocked else ["disabled"])
         self.slider.state(["!disabled"] if adjustable else ["disabled"])
         if unlocked:
             if not self.view_bar.winfo_manager():
@@ -167,6 +167,10 @@ class SunshadeLab:
         )[self.stage]
         ttk.Label(self.panel, text=title, font=("Segoe UI", 20, "bold")).pack(anchor="w")
         ttk.Label(self.panel, text=description, wraplength=380).pack(anchor="w", pady=(6, 10))
+        if self.stage == 2:
+            self.extension = ttk.Button(self.panel, text="Optional · A day of sunlight",
+                                        command=self.daylight_editor)
+            self.extension.pack(anchor="w", pady=(0, 8))
         if self.stage == 0:
             self.fields = []
             for angle, value in zip(ANGLES, self.paper):
@@ -186,7 +190,7 @@ class SunshadeLab:
                 ttk.Label(self.panel, text="Candidate lengths   0 · 20 · 40 · 60 · 80 cm").pack(anchor="w", pady=(0, 7))
             editor_frame = ttk.Frame(self.panel)
             editor_frame.pack(fill="x")
-            self.editor = tk.Text(editor_frame, height=12, wrap="none", font=("Consolas", 10),
+            self.editor = tk.Text(editor_frame, height=10, wrap="none", font=("Consolas", 10),
                                   bg="#18243b", fg="#e9f1ff", insertbackground=WHITE,
                                   selectbackground="#3458cc", padx=11, pady=9,
                                   undo=True, relief="flat", highlightthickness=0)
@@ -223,6 +227,108 @@ class SunshadeLab:
             message = f"Recommended length: {self.answer} cm"
         self.message(message)
         self.draw()
+
+    def daylight_editor(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Extension · A day of sunlight")
+        dialog.geometry("620x410")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        ttk.Label(dialog, wraplength=580, padding=12, text=
+                  "Write sun_angles to model how sunlight changes during the day. "
+                  "Altitude rises to a maximum at noon. Azimuth turns horizontally "
+                  "from negative in the morning to positive in the afternoon. "
+                  "This is a classroom model, with 08:00–16:00 available to explore.").pack(fill="x")
+        editor = tk.Text(dialog, height=10, font=("Consolas", 11), padx=10, pady=8)
+        editor.pack(fill="both", expand=True, padx=12)
+        editor.insert("1.0", self.day_draft)
+        feedback = ttk.Label(dialog, wraplength=570, padding=8)
+
+        def check():
+            self.day_draft = editor.get("1.0", "end-1c")
+            if self.day_draft == self.verified_day_draft:
+                dialog.destroy()
+                return
+            self.day_angles = None
+            self.draw()
+            action.state(["disabled"])
+            editor.configure(state="disabled")
+            feedback.configure(text="Checking the two seasons…")
+            results = Queue()
+
+            def run():
+                try:
+                    process = subprocess.run(
+                        [sys.executable, str(Path(__file__).with_name("model.py"))],
+                        input=json.dumps({"stage": 3, "code": self.day_draft}),
+                        capture_output=True, encoding="utf-8", timeout=4, check=True,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                    results.put(json.loads(process.stdout))
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    results.put({"passed": False, "messages": ["Check your code and try again."]})
+
+            def poll():
+                if not dialog.winfo_exists():
+                    return
+                try:
+                    result = results.get_nowait()
+                except Empty:
+                    dialog.after(60, poll)
+                    return
+                if result["passed"]:
+                    self.day_angles = result["angles"]
+                    self.verified_day_draft = self.day_draft
+                    self.day_tick = 8
+                    self.view.set("3D classroom")
+                    dialog.destroy()
+                    self.draw()
+                else:
+                    feedback.configure(text=str(result["messages"][0])[:220])
+                    editor.configure(state="normal")
+                    action.state(["!disabled"])
+
+            threading.Thread(target=run, daemon=True).start()
+            poll()
+
+        action = ttk.Button(dialog, text="Run sunlight tests", command=check,
+                            style="Primary.TButton")
+        action.pack(anchor="w", padx=12, pady=6)
+        feedback.pack(anchor="w")
+
+    def turn_sun(self, event):
+        for cx, cy, width, depth in self.day_arcs:
+            dx, dy = (event.x - cx) / width, (event.y - cy) / depth
+            if dy >= -.35 and abs(math.hypot(dx, dy) - 1) <= .65:
+                angle = math.atan2(max(0, dy), dx)
+                self.day_tick = round(angle / math.pi * (len(DAY_HOURS) - 1))
+                self.draw()
+                return
+
+    def draw_day_arc(self, x, width, y):
+        canvas = self.canvas
+        cx = x + width * .52
+        span, depth = min(width * .30, 125), 25
+        cy = y - depth - 6
+        self.day_arcs.append((cx, cy, span, depth))
+        points = []
+        for degree in range(0, 181, 4):
+            angle = math.radians(degree)
+            points.extend((cx + span * math.cos(angle), cy + depth * math.sin(angle)))
+        canvas.create_line(*points, smooth=True, width=20, fill="#748fe2",
+                           stipple="gray50", capstyle="round")
+        canvas.create_line(*points, smooth=True, width=2, fill="#5574b7",
+                           capstyle="round")
+        angle = math.pi * self.day_tick / (len(DAY_HOURS) - 1)
+        px, py = cx + span * math.cos(angle), cy + depth * math.sin(angle)
+        canvas.create_oval(px-8, py-8, px+8, py+8, fill="#f2a83d", outline=WHITE, width=2)
+        canvas.create_text(cx+span+9, cy, anchor="w", text="08:00", fill=NAVY,
+                           font=("Segoe UI", 8, "bold"))
+        canvas.create_text(cx-span-9, cy, anchor="e", text="16:00", fill=NAVY,
+                           font=("Segoe UI", 8, "bold"))
+        hour = DAY_HOURS[self.day_tick]
+        canvas.create_text(cx, cy-9, text=f"{int(hour):02d}:{int(hour % 1 * 60):02d}",
+                           fill=NAVY, font=("Segoe UI", 9, "bold"))
 
     def indent(self, event):
         self.editor.insert("insert", "    ")
@@ -418,6 +524,7 @@ class SunshadeLab:
     def draw(self, _event=None):
         canvas = self.canvas
         canvas.delete("all")
+        self.day_arcs.clear()
         width, height = canvas.winfo_width(), canvas.winfo_height()
         length = round(self.length.get()) if self.stage in (1, 2) else 40
         captions = ("Fixed model board   4 cm", f"Board length   {length} cm" if 1 in self.completed else "Geometry controls locked", f"Current board   {length} cm" if 2 in self.completed else "Design controls locked")
@@ -427,6 +534,7 @@ class SunshadeLab:
         if self.stage == 0 or self.stage not in self.completed:
             self.draw_stage_preview(width, height)
             return
+        daylight = self.stage == 2 and self.day_angles is not None
         title = "Shadow geometry" if self.stage == 1 else "Season comparison"
         canvas.create_text(15, 19, anchor="w", text=title,
                            fill=NAVY, font=("Segoe UI", 13, "bold"))
@@ -434,6 +542,10 @@ class SunshadeLab:
         scale = min(col / 236, (height - 178) / 225)
         for index, (season, angle) in enumerate(zip(("Summer", "Winter"), ANGLES)):
             x = index * col
+            azimuth = 0
+            if daylight:
+                angle, azimuth = self.day_angles[self.day_tick][index]
+            slope = math.tan(math.radians(angle)) / math.cos(math.radians(azimuth))
             warm = index == 0
             tint = "#fff9ee" if warm else "#f1f5ff"
             accent = "#b76519" if warm else "#4265cb"
@@ -442,11 +554,11 @@ class SunshadeLab:
             self.rounded_box(x + 24, 55, x + 37, 68, 6, accent)
             canvas.create_text(x + 46, 62, anchor="w", text=season,
                                fill=NAVY, font=("Segoe UI", 15, "bold"))
-            canvas.create_text(x + col - 23, 63, anchor="e", text=f"{angle}°",
+            canvas.create_text(x + col - 23, 63, anchor="e", text=f"{angle:.0f}° / {azimuth:+.0f}°" if daylight else f"{angle}°",
                                fill=accent, font=("Segoe UI", 12, "bold"))
-            fraction = shade_fraction(HEIGHT, length, angle)
+            fraction = min(1, length * slope / HEIGHT) if daylight else shade_fraction(HEIGHT, length, angle)
             if self.stage == 2 and self.view.get() == "3D classroom":
-                self.draw_classroom(x, col, height, length, angle, fraction)
+                self.draw_classroom(x, col, height, length, slope, fraction, azimuth)
             else:
                 wall = x + col * .23
                 top = 104 + 83 * scale
@@ -457,7 +569,6 @@ class SunshadeLab:
                 if fraction:
                     canvas.create_rectangle(wall-8, top, wall+8, shadow_end, fill=SHADOW, outline="")
                 canvas.create_line(wall, top, tip, top, fill=NAVY, width=5)
-                slope = math.tan(math.radians(angle))
                 ray_run = min(45 * scale, (top - 86) / slope)
                 ray_drop = min(length * scale * slope, HEIGHT * scale)
                 canvas.create_line(tip + ray_run, top - ray_run * slope,
@@ -476,9 +587,14 @@ class SunshadeLab:
             if filled >= 6:
                 self.rounded_box(bar_left, bar_y, bar_left + filled, bar_y + 6, 3, colour)
             mark = bar_left + (bar_right - bar_left) * target
-            canvas.create_line(mark, bar_y-3, mark, bar_y+9, fill=NAVY, width=2)
+            if not daylight:
+                canvas.create_line(mark, bar_y-3, mark, bar_y+9, fill=NAVY, width=2)
             status = "Met" if ratio >= target else "Below target"
-            canvas.create_text(x + col / 2, height - 63, text=f"{status}   /   Target ≥ {target:.0%}",
+            if daylight:
+                if self.view.get() == "3D classroom":
+                    self.draw_day_arc(x, col, height - 120)
+                status = "Drag the sun along the arc" if self.view.get() == "3D classroom" else "Use 3D classroom to rotate the sun"
+            canvas.create_text(x + col / 2, height - 63, text=status if daylight else f"{status}   /   Target ≥ {target:.0%}",
                                fill=MUTED, font=("Segoe UI", 9))
         for fraction, colour, label in ((.05, NAVY, "Board"), (.27, RAY, "Light ray"),
                                         (.51, SHADOW, "Shadow"), (.74, SUN, "Direct light")):
@@ -493,7 +609,7 @@ class SunshadeLab:
                   x1,y2, x1,y2-radius, x1,y1+radius, x1,y1)
         self.canvas.create_polygon(*points, smooth=True, splinesteps=16, fill=fill)
 
-    def draw_classroom(self, x, width, height, length, angle, fraction):
+    def draw_classroom(self, x, width, height, length, slope, fraction, azimuth):
         """Draw a cutaway classroom with a window-height shading model."""
         canvas = self.canvas
         scale = min((width - 44) / 355, (height - 199) / 320)
@@ -536,14 +652,26 @@ class SunshadeLab:
         for u in range(-90, right, 30):
             segment((u, 0, 0), (u, room_depth, 0), fill="#c6d4cd")
 
-        slope = math.tan(math.radians(angle))
+        lateral = math.tan(math.radians(azimuth))
         lit_height = HEIGHT * (1 - fraction)
         if lit_height > 0:
             near = min(room_depth, sill / slope)
             far = min(room_depth, (sill + lit_height) / slope)
-            if near < far:
-                polygon(((window_left, near, 0), (window_right, near, 0),
-                         (window_right, far, 0), (window_left, far, 0)),
+            footprint = [(window_left+lateral*near, near), (window_right+lateral*near, near),
+                         (window_right+lateral*far, far), (window_left+lateral*far, far)]
+            for boundary, side in ((left, 1), (right, -1)):
+                clipped = []
+                for start, end in zip(footprint[-1:] + footprint[:-1], footprint):
+                    start_in = side * (start[0]-boundary) >= 0
+                    end_in = side * (end[0]-boundary) >= 0
+                    if start_in != end_in:
+                        t = (boundary-start[0]) / (end[0]-start[0])
+                        clipped.append((boundary, start[1]+t*(end[1]-start[1])))
+                    if end_in:
+                        clipped.append(end)
+                footprint = clipped
+            if near < far and len(footprint) >= 3:
+                polygon(tuple((u, depth, 0) for u, depth in footprint),
                         "#f7e7a5", "#d0b868")
 
         polygon(((window_left, 0, sill), (window_right, 0, sill),
@@ -581,7 +709,8 @@ class SunshadeLab:
         # Trace the limiting ray from the board edge to the window or sill.
         ray_start = min(20, 23 / slope)
         ray_drop = min(HEIGHT, length * slope)
-        segment((midpoint, -length-ray_start, window_top+ray_start*slope),
+        segment((midpoint - (ray_drop/slope+ray_start)*lateral,
+                 -length-ray_start, window_top+ray_start*slope),
                 (midpoint, -length+ray_drop/slope, window_top-ray_drop),
                 fill=RAY, width=2, arrow="last")
 

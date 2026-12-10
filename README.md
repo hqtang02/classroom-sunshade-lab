@@ -48,3 +48,11 @@ search tests pass.
 The interactive views use the app's reference model. The test runner executes
 student functions separately and checks their outputs before unlocking controls.
 Progress is held for the current session. Run only trusted classroom code.
+
+## Optional extension
+
+After passing Find a design, open **A day of sunlight** and implement
+`sun_angles`. The returned altitude and azimuth values power both curved
+time controls after the tests pass. Drag either arc to compare the seasons
+from 08:00 to 16:00. The angles follow a simplified classroom model, and
+the horizontal overhang is treated as wide enough to ignore side leakage.
